@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use toml_edit::Item;
 
 pub mod credentials;
 pub mod legacy;
@@ -634,6 +635,15 @@ pub struct ResolvedRole {
 /// Keep unversioned v0.3 profiles and v1-only sections on the same parser
 /// regardless of whether the caller needs the full app or only the routes.
 pub(crate) fn is_v1(doc: &toml_edit::DocumentMut) -> bool {
+    // A doc with `version = 1` and a `[providers]` table is unambiguously v1,
+    // even if it also carries a legacy `profiles` or `verify_roi` table that a
+    // migration is about to fold in. Treating it as legacy would drop per-profile
+    // fields (timeout_secs, vision_max_edge, ...) through normalize_v03.
+    if doc.get("version").and_then(Item::as_value).is_some_and(|v| v.as_integer() == Some(1))
+        && doc.contains_key("providers")
+    {
+        return true;
+    }
     !doc.contains_key("profiles")
         && !doc.contains_key("verify_roi")
         && ([
@@ -879,5 +889,42 @@ impl Serialize for AppConfig {
         state.serialize_field("watch", &self.watch)?;
         state.serialize_field("uplinks", &self.uplinks)?;
         state.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_v1_handles_providers_with_profiles_table() {
+        let toml = r#"
+version = 1
+[providers.fast]
+kind = "deepseek-chat"
+endpoint = "http://127.0.0.1:30000/v1"
+model = "deepseek-chat"
+[routing]
+brain = "fast"
+[profiles.fast]
+adapter = "deepseek-chat"
+timeout_secs = 120
+vision_max_edge = 512
+"#;
+        let doc = toml.parse::<toml_edit::DocumentMut>().unwrap();
+        assert!(is_v1(&doc), "v1 doc with providers + profiles should be v1");
+    }
+
+    #[test]
+    fn is_v1_handles_v03_without_v1_markers() {
+        let toml = r#"
+[routing]
+brain = "fast"
+[profiles.fast]
+adapter = "deepseek-chat"
+timeout_secs = 120
+"#;
+        let doc = toml.parse::<toml_edit::DocumentMut>().unwrap();
+        assert!(!is_v1(&doc), "v0.3 doc should not be v1");
     }
 }
