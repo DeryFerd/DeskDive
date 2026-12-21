@@ -42,6 +42,8 @@ pub fn save_runtime_settings(path: &Path, s: &RuntimeSettings) -> io::Result<()>
         hud_anchor: Some(s.hud_anchor),
         hud_style: Some(s.hud_style),
         muted: None,
+        record_start: None,
+        record_stop: None,
     };
     save_runtime_settings_patch(path, &patch)
 }

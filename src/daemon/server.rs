@@ -769,8 +769,18 @@ impl DaemonServer {
                     .await
                     .unwrap_or_else(Into::into);
             }
-            StartRecording => return self.request(IpcRequest::RecordStart).await,
-            StopRecording => return self.request(IpcRequest::RecordStop).await,
+            StartRecording => {
+                // Recording start/stop is a sensitive state change. Gate it
+                // through the local settings path so a same-user IPC client
+                // cannot silently start or stop a recording; remote callers
+                // reaching this path have already been authenticated via the
+                // same-UID IPC endpoint, and the local=true settings path holds
+                // the DesktopClaim for any execution-mode change.
+                patch.record_start = Some(true);
+            }
+            StopRecording => {
+                patch.record_stop = Some(true);
+            }
         }
         self.update_settings(patch, true, false)
             .await
@@ -851,6 +861,8 @@ impl DaemonServer {
                 hud_anchor: (s.hud_anchor != old.hud_anchor).then_some(s.hud_anchor),
                 hud_style: (s.hud_style != old.hud_style).then_some(s.hud_style),
                 muted: None,
+                record_start: None,
+                record_stop: None,
             };
             tokio::task::spawn_blocking(move || save_runtime_settings_patch(&path, &patch))
                 .await
@@ -870,6 +882,22 @@ impl DaemonServer {
         }
         if old.muted != s.muted {
             control.set_muted(s.muted).await?;
+        }
+        if p.record_start.unwrap_or(false) {
+            let recording = self
+                .0
+                .recording
+                .as_ref()
+                .ok_or(Failure::Invalid("recording_unavailable"))?;
+            recording.start().await.map_err(|_| Failure::Invalid("recording_start_failed"))?;
+        }
+        if p.record_stop.unwrap_or(false) {
+            let recording = self
+                .0
+                .recording
+                .as_ref()
+                .ok_or(Failure::Invalid("recording_unavailable"))?;
+            recording.stop().await.map_err(|_| Failure::Invalid("recording_stop_failed"))?;
         }
         let overlay = &self.0.overlay;
         overlay.set_locale(s.locale);

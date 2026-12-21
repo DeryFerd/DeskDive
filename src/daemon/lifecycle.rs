@@ -50,6 +50,8 @@ pub struct RuntimeSettingsPatch {
     pub hud_anchor: Option<HudAnchor>,
     pub hud_style: Option<HudStyle>,
     pub muted: Option<bool>,
+    pub record_start: Option<bool>,
+    pub record_stop: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
