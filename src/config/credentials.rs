@@ -145,7 +145,7 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-fn entry(line: &str) -> Option<(&str, &str)> {
+fn entry(line: &str) -> Option<(String, String)> {
     let line = line.trim();
     let (key, value) = line
         .strip_prefix("export ")
@@ -153,10 +153,25 @@ fn entry(line: &str) -> Option<(&str, &str)> {
         .split_once('=')?;
     let value = value.trim();
     let value = match value.chars().next() {
-        Some(quote @ ('"' | '\'')) => value[1..].strip_suffix(quote)?,
-        _ => value,
+        Some(quote @ ('"' | '\'')) => {
+            let inner = value[1..].strip_suffix(quote)?;
+            // Single-quoted values escape embedded quotes by doubling them.
+            if quote == '\'' {
+                inner.replace("''", "'")
+            } else {
+                inner.to_owned()
+            }
+        }
+        _ => value.to_owned(),
     };
-    Some((key.trim(), value))
+    Some((key.trim().to_owned(), value))
+}
+
+/// Escape single quotes inside a single-quoted credential value by doubling
+/// them ('' -> one literal '), so round-trip store/lookup preserves values
+/// that contain apostrophes.
+fn escape_credential(value: &str) -> String {
+    value.replace('\'', "''")
 }
 
 impl EnvFileStore {
@@ -232,7 +247,7 @@ impl EnvFileStore {
             if !updated.is_empty() && !updated.ends_with('\n') {
                 updated.push('\n');
             }
-            updated.push_str(&format!("{name}='{}'\n", value.expose()));
+            updated.push_str(&format!("{name}='{}'\n", escape_credential(value.expose())));
         }
         if source != updated {
             replace(&self.path, updated.as_bytes()).map_err(io_error)?;
@@ -274,5 +289,32 @@ impl CredentialsStore for EnvFileStore {
     }
     fn remove(&self, name: &str) -> Result<(), ModelError> {
         self.update(name, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_value_with_single_quote_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("env");
+        let store = EnvFileStore::new(&path);
+        let value = SecretValue::new("a'b");
+        store.store("mykey", &value).unwrap();
+        let got = store.lookup("mykey").unwrap().unwrap();
+        assert_eq!(got.expose(), "a'b");
+    }
+
+    #[test]
+    fn credential_value_with_double_quote_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("env");
+        let store = EnvFileStore::new(&path);
+        let value = SecretValue::new(r#"ab"c"#);
+        store.store("mykey", &value).unwrap();
+        let got = store.lookup("mykey").unwrap().unwrap();
+        assert_eq!(got.expose(), r#"ab"c"#);
     }
 }
