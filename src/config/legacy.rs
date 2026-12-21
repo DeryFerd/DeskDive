@@ -21,6 +21,8 @@ pub fn normalize_v03(config: &RoutingConfig) -> Result<AppConfig, ModelError> {
                         api_key_env: p.api_key_env.clone(),
                         thinking: p.thinking,
                         reasoning_effort: p.reasoning_effort.clone(),
+                        timeout_secs: p.timeout_secs,
+                        vision_max_edge: p.vision_max_edge,
                         ..Default::default()
                     },
                 )
@@ -41,6 +43,37 @@ pub fn normalize_v03(config: &RoutingConfig) -> Result<AppConfig, ModelError> {
     };
     app.validate()?;
     Ok(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::RoutingConfig;
+
+    fn v03_profile(adapter: &str) -> crate::models::ProfileConfig {
+        crate::models::ProfileConfig {
+            cache: None,
+            adapter: adapter.into(),
+            model: Some("model-x".into()),
+            endpoint: Some("http://127.0.0.1:11434".into()),
+            api_key_env: None,
+            thinking: None,
+            reasoning_effort: None,
+            timeout_secs: Some(120),
+            vision_max_edge: Some(512),
+        }
+    }
+
+    #[test]
+    fn normalize_v03_preserves_timeout_secs_and_vision_max_edge() {
+        let mut config = RoutingConfig::default();
+        config.profiles.insert("fast".into(), v03_profile("deepseek-chat"));
+        config.routing.brain = "fast".into();
+        let app = normalize_v03(&config).unwrap();
+        let provider = app.providers.get("fast").unwrap();
+        assert_eq!(provider.timeout_secs, Some(120));
+        assert_eq!(provider.vision_max_edge, Some(512));
+    }
 }
 
 /// v0.3 accepts only references to process variables or entries in its default
