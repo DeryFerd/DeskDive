@@ -318,11 +318,30 @@ impl Default for RecordingSettings {
 }
 
 impl RecordingSettings {
-    pub fn resolved_dir(&self) -> Option<PathBuf> {
-        self.output_dir
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(|| default_config_dir().map(|dir| dir.join("recordings")))
+    /// Returns the recording directory, rejecting path traversal and absolute
+    /// escape paths that would write outside the intended recordings root.
+    pub fn resolved_dir(&self) -> Result<Option<PathBuf>, String> {
+        match self.output_dir.as_deref() {
+            Some(raw) => {
+                let path = PathBuf::from(raw);
+                if path.is_absolute() {
+                    return Err(format!(
+                        "recording output_dir must be relative, got absolute path: {}",
+                        raw
+                    ));
+                }
+                // Reject any component that could escape the recordings root.
+                for component in path.components() {
+                    if matches!(component, std::path::Component::ParentDir) {
+                        return Err(format!(
+                            "recording output_dir must not contain '..': {raw}"
+                        ));
+                    }
+                }
+                Ok(Some(path))
+            }
+            None => Ok(default_config_dir().map(|dir| dir.join("recordings"))),
+        }
     }
 }
 
@@ -879,5 +898,51 @@ impl Serialize for AppConfig {
         state.serialize_field("watch", &self.watch)?;
         state.serialize_field("uplinks", &self.uplinks)?;
         state.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_output_dir_rejects_path_traversal() {
+        let settings = RecordingSettings {
+            output_dir: Some("../escape".into()),
+            include_hud: true,
+            max_disk_mb: None,
+        };
+        let err = settings
+            .resolved_dir()
+            .unwrap_err();
+        assert!(
+            err.contains("path traversal") || err.contains(".."),
+            "expected path traversal error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn recording_output_dir_rejects_absolute_escape() {
+        let settings = RecordingSettings {
+            output_dir: Some("C:\\tmp\\escape".into()),
+            include_hud: true,
+            max_disk_mb: None,
+        };
+        let err = settings.resolved_dir().unwrap_err();
+        assert!(
+            err.contains("absolute") || err.contains("outside"),
+            "expected absolute path error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn recording_output_dir_accepts_relative_safe_dir() {
+        let settings = RecordingSettings {
+            output_dir: Some("recordings".into()),
+            include_hud: true,
+            max_disk_mb: None,
+        };
+        let dir = settings.resolved_dir().unwrap().unwrap();
+        assert_eq!(dir.file_name().unwrap(), "recordings");
     }
 }

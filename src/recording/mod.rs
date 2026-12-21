@@ -292,7 +292,12 @@ impl RecordingBackend for FakeRecordingBackend {
                 RecordingState::Recording
             },
             elapsed_secs: Some(0),
-            output_dir: req.settings.resolved_dir().map(|p| p.display().to_string()),
+            output_dir: req
+                .settings
+                .resolved_dir()
+                .ok()
+                .flatten()
+                .map(|p| p.display().to_string()),
             last_file: None,
             has_audio: state.has_audio,
             include_hud: req.settings.include_hud,

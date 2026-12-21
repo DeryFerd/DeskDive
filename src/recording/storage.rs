@@ -60,12 +60,21 @@ fn timestamp(time: SystemTime) -> String {
 
 impl RecordingFile {
     pub fn prepare(settings: &RecordingSettings, time: SystemTime) -> Result<Self, RecordingError> {
-        let dir = settings.resolved_dir().ok_or_else(|| {
-            RecordingError::new(
-                RecordingErrorCode::IoError,
-                "No recording directory configured",
-            )
-        })?;
+        let dir = match settings.resolved_dir() {
+            Ok(Some(dir)) => dir,
+            Ok(None) => {
+                return Err(RecordingError::new(
+                    RecordingErrorCode::IoError,
+                    "No recording directory configured",
+                ))
+            }
+            Err(e) => {
+                return Err(RecordingError::new(
+                    RecordingErrorCode::IoError,
+                    format!("Invalid recording output directory: {e}"),
+                ))
+            }
+        };
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

@@ -54,7 +54,11 @@ impl ControllerInner {
         backend: Arc<dyn RecordingBackend>,
     ) -> Self {
         let (status_tx, status) = watch::channel(RecordingStatus {
-            output_dir: settings.resolved_dir().map(|p| p.display().to_string()),
+            output_dir: settings
+                .resolved_dir()
+                .ok()
+                .flatten()
+                .map(|p| p.display().to_string()),
             include_hud: settings.include_hud,
             ..Default::default()
         });
@@ -97,7 +101,11 @@ impl ControllerInner {
         *self.worker.settings.lock().unwrap() = settings.clone();
         self.worker.status.send_modify(|status| {
             if !status.is_active() {
-                status.output_dir = settings.resolved_dir().map(|p| p.display().to_string());
+                status.output_dir = settings
+                .resolved_dir()
+                .ok()
+                .flatten()
+                .map(|p| p.display().to_string());
                 status.include_hud = settings.include_hud;
             }
         });
@@ -212,7 +220,11 @@ impl Coordinator {
                 s.error_detail = None;
             }
             s.elapsed_secs = Some(0);
-            s.output_dir = settings.resolved_dir().map(|p| p.display().to_string());
+            s.output_dir = settings
+                .resolved_dir()
+                .ok()
+                .flatten()
+                .map(|p| p.display().to_string());
             s.include_hud = settings.include_hud;
         });
         Ok(Active {
@@ -266,7 +278,11 @@ impl Coordinator {
         let settings = self.settings.lock().unwrap().clone();
         self.status.send_modify(|s| {
             s.elapsed_secs = None;
-            s.output_dir = settings.resolved_dir().map(|p| p.display().to_string());
+            s.output_dir = settings
+                .resolved_dir()
+                .ok()
+                .flatten()
+                .map(|p| p.display().to_string());
             s.include_hud = settings.include_hud;
             if let Some(path) = file {
                 s.last_file = Some(path.display().to_string());
