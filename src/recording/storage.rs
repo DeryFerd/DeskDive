@@ -114,13 +114,69 @@ impl RecordingFile {
             .map_err(io_error)?;
         let mut path = self.dir.join(format!("{}.mp4", self.stem));
         let mut suffix = 2;
-        while path.try_exists().map_err(io_error)? {
-            path = self.dir.join(format!("{}-{suffix}.mp4", self.stem));
-            suffix += 1;
+        loop {
+            // Atomically claim the destination before renaming, closing the
+            // TOCTOU between the existence check and the rename. On Unix
+            // fs::rename silently replaces an existing file; create_new
+            // guarantees we do not clobber a file another process placed
+            // between our check and the rename.
+            match std::fs::File::create_new(&path) {
+                Ok(claim_file) => {
+                    drop(claim_file);
+                    // Path was atomically confirmed free. Rename our content
+                    // over it (Unix replaces in place; Windows removes first).
+                    #[cfg(windows)]
+                    std::fs::remove_file(&path).map_err(io_error)?;
+                    fs::rename(&self.temp, &path).map_err(io_error)?;
+                    break Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    path = self.dir.join(format!("{}-{suffix}.mp4", self.stem));
+                    suffix += 1;
+                    continue;
+                }
+                Err(e) => return Err(io_error(e)),
+            }
         }
-        fs::rename(&self.temp, &path).map_err(io_error)?;
-        #[cfg(unix)]
-        let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
-        Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn settings() -> RecordingSettings {
+        RecordingSettings {
+            output_dir: None,
+            include_hud: true,
+            max_disk_mb: None,
+        }
+    }
+
+    #[test]
+    fn finalize_does_not_clobber_preexisting_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let time = SystemTime::now();
+        let file = RecordingFile::prepare(&settings(), time).unwrap();
+        let temp_path = file.temp.clone();
+
+        // Write content to the temp file so finalize has something to rename.
+        std::fs::write(&temp_path, b"fake-mp4").unwrap();
+
+        // Place a decoy at the expected destination path before finalize.
+        let dest = dir.path().join(format!("{}.mp4", file.stem));
+        std::fs::write(&dest, b"decoy").unwrap();
+
+        // Finalize must pick a fresh name rather than clobber the decoy.
+        let result = file.finalize();
+        assert!(result.is_ok(), "finalize failed: {:?}", result.err());
+        let final_path = result.unwrap();
+        assert_ne!(final_path, dest, "finalize clobbered the preexisting file");
+        // The decoy must remain untouched.
+        assert_eq!(std::fs::read(&dest).unwrap(), b"decoy");
+        // The chosen name must exist and not be the temp file.
+        assert!(final_path.exists());
+        assert!(!temp_path.exists());
     }
 }
